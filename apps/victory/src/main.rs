@@ -260,6 +260,7 @@ fn main() -> Result<()> {
             console,
             title_args,
         } => {
+            apply_defaults();
             victory_hle::runtime::set_title_args(title_args);
             run::run(&exe, unimplemented, strict, execute, console)
         }
@@ -268,30 +269,7 @@ fn main() -> Result<()> {
             preload,
             title_args,
         } => {
-            let defaults = [
-                ("VICTORY_PORT_CONSTANTS", "1"),
-                ("VICTORY_PORT_DESCRIPTORS", "1"),
-                ("VICTORY_PORT_CBV", "1"),
-                ("VICTORY_PORT_GUARD", "1"),
-                ("VICTORY_PORT_JOURNAL", "1"),
-                ("VICTORY_PRELUDE_POOL", "1"),
-                ("VICTORY_SPARE_MB", "128"),
-                ("VICTORY_WINDOW_KB", "512"),
-                ("VICTORY_WINDOW_TAILS", "1"),
-                ("VICTORY_WINDOW_BUDGET_MB", "512"),
-                ("VICTORY_THIN", "1"),
-                ("VICTORY_THIN_THREADS", "6"),
-                ("VICTORY_LAND_THREADS", "4"),
-                ("VICTORY_UNDER_THREADS", "4"),
-                ("VICTORY_AMBIENT", "0.8"),
-                ("VICTORY_KBM_GTA", "1"),
-                ("VICTORY_OUTPUT", "1920x1080"),
-            ];
-            for (key, val) in defaults {
-                if std::env::var_os(key).is_none() {
-                    unsafe { std::env::set_var(key, val) };
-                }
-            }
+            apply_defaults();
             if preload {
                 let parent = exe.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
                 println!("Preloading and translating shaders in {}...", parent.display());
@@ -303,6 +281,36 @@ fn main() -> Result<()> {
         #[cfg(all(windows, feature = "diagnostics"))]
         Command::Replay(options) => replay::run(options),
         Command::Config => show_config(),
+    }
+}
+
+fn apply_defaults() {
+    let defaults = [
+        ("VICTORY_PORT_CONSTANTS", "1"),
+        ("VICTORY_PORT_DESCRIPTORS", "1"),
+        ("VICTORY_PORT_CBV", "1"),
+        ("VICTORY_PORT_GUARD", "1"),
+        ("VICTORY_PORT_JOURNAL", "1"),
+        ("VICTORY_PRELUDE_POOL", "1"),
+        ("VICTORY_SPARE_MB", "128"),
+        ("VICTORY_WINDOW_KB", "512"),
+        ("VICTORY_WINDOW_TAILS", "1"),
+        ("VICTORY_WINDOW_BUDGET_MB", "512"),
+        ("VICTORY_THIN", "1"),
+        ("VICTORY_THIN_THREADS", "6"),
+        ("VICTORY_LAND_THREADS", "4"),
+        ("VICTORY_UNDER_THREADS", "4"),
+        ("VICTORY_AMBIENT", "0.8"),
+        ("VICTORY_KBM_GTA", "1"),
+        ("VICTORY_OUTPUT", "1920x1080"),
+        ("VICTORY_TEXTURE_NO_WAIT", "1"),
+        ("VICTORY_TEXTURE_FILL", "1"),
+        ("VICTORY_ASYNC_SUBMIT", "1"),
+    ];
+    for (key, val) in defaults {
+        if std::env::var_os(key).is_none() {
+            unsafe { std::env::set_var(key, val) };
+        }
     }
 }
 

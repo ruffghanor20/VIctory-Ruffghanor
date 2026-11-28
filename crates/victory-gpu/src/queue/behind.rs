@@ -51,6 +51,30 @@ use std::time::{Duration, Instant};
 
 use super::This;
 
+/// Pumps Win32 messages on the current thread to keep the window message pump alive
+/// and prevent Windows DWM from marking the window as "(Não está respondendo)".
+#[cfg(windows)]
+#[inline]
+pub(crate) fn pump_thread_messages() {
+    unsafe {
+        let mut msg = std::mem::zeroed();
+        while windows_sys::Win32::UI::WindowsAndMessaging::PeekMessageW(
+            &mut msg,
+            std::ptr::null_mut(),
+            0,
+            0,
+            windows_sys::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+        ) != 0 {
+            windows_sys::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
+            windows_sys::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+#[inline]
+pub(crate) fn pump_thread_messages() {}
+
 /// One thing in the line: what it stands at, if it does, and what it does.
 pub(super) trait Work: Send {
     /// What has to be met before it goes.
@@ -250,7 +274,19 @@ impl<W: Work> Lane<W> {
     pub(super) fn wait_presents(&self, most: usize) {
         let mut state = self.lock();
         while state.presents > most {
-            state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
+            #[cfg(windows)]
+            {
+                let (next_state, _) = self
+                    .moved
+                    .wait_timeout(state, Duration::from_millis(10))
+                    .unwrap_or_else(|e| e.into_inner());
+                state = next_state;
+                pump_thread_messages();
+            }
+            #[cfg(not(windows))]
+            {
+                state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
         }
     }
 
@@ -259,7 +295,19 @@ impl<W: Work> Lane<W> {
     pub(super) fn wait_runs(&self, most: usize) {
         let mut state = self.lock();
         while state.runs > most && state.served < state.asked {
-            state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
+            #[cfg(windows)]
+            {
+                let (next_state, _) = self
+                    .moved
+                    .wait_timeout(state, Duration::from_millis(10))
+                    .unwrap_or_else(|e| e.into_inner());
+                state = next_state;
+                pump_thread_messages();
+            }
+            #[cfg(not(windows))]
+            {
+                state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
         }
     }
 

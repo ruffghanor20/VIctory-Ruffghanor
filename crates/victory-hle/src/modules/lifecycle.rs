@@ -110,6 +110,8 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    // Prevent Windows DWM from replacing heavy render/loading frames with a ghost window
+    unsafe { wm::DisableProcessWindowsGhosting(); }
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
@@ -136,6 +138,8 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    // Prevent Windows DWM from replacing heavy render/loading frames with a ghost window
+    unsafe { wm::DisableProcessWindowsGhosting(); }
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
@@ -230,6 +234,9 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
 fn hook(hwnd: HWND) {
     if hwnd.is_null() {
         return;
+    }
+    unsafe {
+        wm::DisableProcessWindowsGhosting();
     }
     // SAFETY: a window this thread just created. The title's procedure is
     // stored before ours can run.
