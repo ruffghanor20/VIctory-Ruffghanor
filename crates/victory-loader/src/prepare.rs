@@ -106,11 +106,65 @@ pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
         }
     }
 
+    patch_watchdog_and_crash_traps(&mut bytes);
+
     Ok(PreparedImage {
         info,
         bytes,
         original_hash: blake3::hash(original),
     })
+}
+
+/// Neutralizes console watchdog timers, thread stall checkers, and deliberate
+/// crash assertions (`mov dword ptr [0], magic`) so long-running shader compilation
+/// or asset streaming on PC never causes the title's watchdog thread to commit suicide.
+fn patch_watchdog_and_crash_traps(bytes: &mut [u8]) {
+    // 1. Magic crash trap (RVA 0x23cf683): c7 04 25 00 00 00 00 21 d4 8b 4d (mov [0], 0x4d8bd421)
+    // Replace with: add rsp, 0x48; ret; nop... (48 83 c4 48 c3 90 90 90 90 90 90)
+    let magic = [0xc7, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x21, 0xd4, 0x8b, 0x4d];
+    if let Some(pos) = bytes.windows(magic.len()).position(|w| w == magic) {
+        bytes[pos..pos + 11].copy_from_slice(&[
+            0x48, 0x83, 0xc4, 0x48, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+        ]);
+        tracing::info!(
+            offset = format_args!("{:#x}", pos),
+            "patched crash trap (mov [0], 0x4d8bd421 -> add rsp, 0x48; ret)"
+        );
+    }
+
+    // 2. Watchdog secondary trap: c7 04 25 00 00 00 00 00 00 00 00 cc (mov [0], 0; int3)
+    let trap2 = [
+        0xc7, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xcc,
+    ];
+    if let Some(pos) = bytes.windows(trap2.len()).position(|w| w == trap2) {
+        bytes[pos..pos + 12].copy_from_slice(&[0x90; 12]);
+        tracing::info!(
+            offset = format_args!("{:#x}", pos),
+            "patched watchdog secondary trap (mov [0], 0; int3 -> nop)"
+        );
+    }
+
+    // 3. Watchdog timeout branch: c5 78 2e c7 73 2e (vucomiss xmm8, xmm7; jae ...)
+    let vucomi = [0xc5, 0x78, 0x2e, 0xc7, 0x73, 0x2e];
+    if let Some(pos) = bytes.windows(vucomi.len()).position(|w| w == vucomi) {
+        // NOP the jae (73 2e)
+        bytes[pos + 4..pos + 6].copy_from_slice(&[0x90, 0x90]);
+        tracing::info!(
+            offset = format_args!("{:#x}", pos + 4),
+            "neutralized watchdog frame timeout (jae -> nop)"
+        );
+    }
+
+    // 4. Watchdog 30s countdown branch: 49 39 c7 75 d6 ff cd 74 04
+    let countdown = [0x49, 0x39, 0xc7, 0x75, 0xd6, 0xff, 0xcd, 0x74, 0x04];
+    if let Some(pos) = bytes.windows(countdown.len()).position(|w| w == countdown) {
+        // NOP the je (74 04)
+        bytes[pos + 7..pos + 9].copy_from_slice(&[0x90, 0x90]);
+        tracing::info!(
+            offset = format_args!("{:#x}", pos + 7),
+            "neutralized watchdog countdown timeout (je -> nop)"
+        );
+    }
 }
 
 /// Size of an IMAGE_IMPORT_DESCRIPTOR in the PE file.

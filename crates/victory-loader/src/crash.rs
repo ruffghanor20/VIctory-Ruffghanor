@@ -475,9 +475,10 @@ unsafe fn sse4a(code: *const u8, xmm: &mut [M128A; 16]) -> Option<usize> {
 }
 
 unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
+    let rec = unsafe { &*(*info).ExceptionRecord };
     // an instruction of the console's CPU this one lacks: emulated, the title goes on
     // SAFETY: the system passes valid exception pointers.
-    if unsafe { (*(*info).ExceptionRecord).ExceptionCode } == EXCEPTION_ILLEGAL_INSTRUCTION {
+    if rec.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION {
         // SAFETY: the faulting thread's context, for the exception being dispatched.
         let r = unsafe { crate::console_insn::emulate(&mut *(*info).ContextRecord) };
         if r != 0 {
@@ -488,12 +489,88 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
+
+    // Absorb null-page writes (such as watchdog timeout crash triggers or assert stores `mov [0], ...`)
+    if rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+        && rec.ExceptionInformation[0] == 1 // 1 = write attempt
+        && rec.ExceptionInformation[1] < 0x10000 // null/zero page address
+    {
+        if unsafe { absorb_null_write(info) } {
+            return -1; // EXCEPTION_CONTINUE_EXECUTION
+        }
+    }
+
     // SAFETY: as above.
-    if FATAL.contains(&unsafe { (*(*info).ExceptionRecord).ExceptionCode }) {
+    if FATAL.contains(&rec.ExceptionCode) {
         // SAFETY: as above.
         unsafe { report("first-chance exception", info, false) };
     }
     EXCEPTION_CONTINUE_SEARCH
+}
+
+/// Absorbs deliberate null-pointer assertion stores (e.g. `mov dword ptr [0], magic`)
+/// without terminating the process, allowing background worker and render loops to survive.
+unsafe fn absorb_null_write(info: *mut EXCEPTION_POINTERS) -> bool {
+    unsafe {
+        let context = &mut *(*info).ContextRecord;
+        let rip = context.Rip as usize;
+        let code = rip as *const u8;
+        let b0 = *code;
+
+        // Check for mov dword ptr [disp32], imm32: c7 04 25 00 00 00 00 <imm32> (11 bytes)
+        if b0 == 0xc7 && *code.add(1) == 0x04 && *code.add(2) == 0x25 {
+            let target = u32::from_le_bytes([
+                *code.add(3),
+                *code.add(4),
+                *code.add(5),
+                *code.add(6),
+            ]);
+            if target == 0 {
+                // If followed immediately by an int3 trap (0xcc), skip both the store and int3
+                let skip = if *code.add(11) == 0xcc { 12 } else { 11 };
+                context.Rip += skip as u64;
+                return true;
+            }
+        }
+
+        // Check for REX prefix followed by mov [0], imm32
+        if (0x40..=0x4f).contains(&b0)
+            && *code.add(1) == 0xc7
+            && *code.add(2) == 0x04
+            && *code.add(3) == 0x25
+        {
+            let target = u32::from_le_bytes([
+                *code.add(4),
+                *code.add(5),
+                *code.add(6),
+                *code.add(7),
+            ]);
+            if target == 0 {
+                let skip = if *code.add(12) == 0xcc { 13 } else { 12 };
+                context.Rip += skip as u64;
+                return true;
+            }
+        }
+
+        // Generic register-indirect store to 0x0: mov [reg], reg (88 /r or 89 /r)
+        let (rex_offset, op) = if (0x40..=0x4f).contains(&b0) {
+            (1, *code.add(1))
+        } else {
+            (0, b0)
+        };
+        if matches!(op, 0x88 | 0x89) {
+            let modrm = *code.add(rex_offset + 1);
+            if modrm >> 6 == 0 {
+                let rm = modrm & 7;
+                if rm != 4 && rm != 5 {
+                    context.Rip += (rex_offset + 2) as u64;
+                    return true;
+                }
+            }
+        }
+
+        false
+    }
 }
 
 /// For an unhandled-exception filter: reports the exception that is about
