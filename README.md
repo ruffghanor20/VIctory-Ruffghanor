@@ -114,4 +114,4 @@ Agradecimentos e créditos à comunidade de desenvolvedores do VIctory e XCL:
 - trustno1-coder & Kemerd (VIctory-NVIDIA)
 - DexNom (VIctory FSR)
 - Equipe xcl-dev (XCL)
-- Ismael Reichert (Ruffghanor) — Unificação, otimizações universais de memória e instalador.
+- Ruffghanor — Unificação, otimizações universais de memória e instalador.
